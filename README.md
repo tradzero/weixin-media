@@ -2,6 +2,19 @@
 
 在个人微信 ClawBot 会话中处理带链接的分享文案，按顺序返回图片、图集或视频。程序通过 iLink 长轮询接收消息，只响应绑定用户。链接识别和媒体处理在本机完成，无需控制桌面微信或配置模型密钥。
 
+## 项目基础与致谢
+
+微信媒体助手基于 **梓澪的 [ParseHub](https://github.com/z-mio/ParseHub)** 和 **Null 的 [weixin-ilink-client](https://github.com/69gg/weixin-ilink-client)** 开发。感谢两位作者和上游贡献者提供多平台解析与微信接入能力。
+
+| 直接依赖 | 本项目如何使用 | 上游许可 |
+| --- | --- | --- |
+| [z-mio/ParseHub 2.4.12](https://github.com/z-mio/ParseHub/tree/52ff631e0f05c787c3389f8a025f5f11cbbfb2af) | [多平台适配](aggregate.py)复用解析器和媒体类型，[小红书解析](sources.py)调用页面提取逻辑，[X 适配](xvideo.py)扩展其解析器。 | [MIT](https://github.com/z-mio/ParseHub/blob/52ff631e0f05c787c3389f8a025f5f11cbbfb2af/LICENSE) |
+| [69gg/weixin-ilink-client 0.1.0](https://github.com/69gg/weixin-ilink-client/tree/e77caf0f1e0b971a85f760bc8373f34799088a2d) | [扫码绑定](login.py)、[凭据与传输](common.py)、[长轮询](bot.py)和[消息发送](service.py)使用这个非官方 Python 客户端。 | [MIT](https://github.com/69gg/weixin-ilink-client/blob/e77caf0f1e0b971a85f760bc8373f34799088a2d/LICENSE) |
+
+**交互参考**　粘贴分享文案、直接接收图集或视频的体验，参考了梓澪的 [@ParseHubot](https://t.me/ParseHubot)（[z-mio/parse_hub_bot](https://github.com/z-mio/parse_hub_bot)）和 [@DouYintg_bot](https://t.me/DouYintg_bot)（[同名公开项目](https://github.com/gdtool/DouYintg_bot)）。本项目与 ParseHubot 共用 ParseHub 解析库，在微信端独立实现了私聊队列、分页续发、图片打包和 macOS 提醒。运行时不调用这两个 Telegram 机器人。
+
+**媒体工具**　[FFmpeg 和 ffprobe](https://ffmpeg.org/) 负责媒体检查、封装和分段。两个核心依赖的版权声明、许可原文、其他依赖及测试样本出处见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
 ## 会话指令
 
 | 输入 | 行为 |
@@ -27,7 +40,7 @@
 
 ## 开发与测试
 
-项目使用 Python 3.12、FFmpeg 和 ffprobe。Python 依赖见 [requirements.txt](requirements.txt)。解析器使用 [ParseHub](https://github.com/z-mio/ParseHub)，微信客户端使用社区项目 [weixin-ilink-client](https://github.com/69gg/weixin-ilink-client)。升级解析库后需重新验证各适配器。
+项目使用 Python 3.12、FFmpeg 和 ffprobe。Python 依赖见 [requirements.txt](requirements.txt)。部分适配器调用 ParseHub 的内部接口，升级解析库后需重新验证。
 
 在仓库根目录运行离线测试。测试使用模拟请求、临时目录和本地媒体夹具，不需要绑定微信。
 
