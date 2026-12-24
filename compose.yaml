@@ -1,0 +1,19 @@
+services:
+  bot:
+    build: .
+    user: "${BOT_UID:-1000}:${BOT_GID:-1000}"
+    init: true
+    stop_grace_period: 25s
+    volumes:
+      - type: bind
+        source: ${WEIXIN_STATE_DIR:-./state}
+        target: /state
+        bind:
+          create_host_path: false
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微信媒体助手 · 本机连接</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.65 system-ui,sans-serif;color:#192c2c;background:#f2f5f4;display:grid;place-items:center;min-height:100svh}
+main{width:min(450px,calc(100% - 32px));padding:32px 34px;border-radius:22px;background:white;border:1px solid #e0e6e4;box-shadow:0 10px 30px #14372b09}
+label,small{display:block;color:#60716c;font-size:13px}header{display:flex;align-items:center;gap:9px;font-weight:600;color:#137250;font-size:13px;letter-spacing:.5px}
+header:before{content:"";width:9px;height:9px;border-radius:50%;background:#11a86a}
+h1{font-size:25px;margin:15px 0 5px}p{font-size:15px;margin:6px 0 18px}img{display:block;width:min(268px,100%);margin:0 auto 12px;image-rendering:pixelated}
+button,input{font:inherit;border-radius:10px;width:100%;padding:10px}button{background:#087d55;color:#fff;border:0;cursor:pointer;font-weight:600}button:hover{background:#075e43}
+input{letter-spacing:.25em;border:1px solid #819b90;margin:6px 0 13px;text-align:center}small{border-top:1px solid #eee;padding-top:14px;margin-top:18px}#cancel{font-size:13px;font-weight:400;color:#61716c;background:none;margin-top:10px;padding:0}[hidden]{display:none!important}
+</style>
+<main>
+<header>微信 ClawBot　/　媒体助手</header>
+<h1 id="title">检查本地连接</h1><p id="info"></p>
+<img id="qr" alt="用手机微信扫描" hidden>
+<div id="verify" hidden><label for="code">手机微信显示的数字</label><input id="code" type="password" inputmode="numeric" maxlength="12" autocomplete="off"><button id="submit">确认连接</button></div>
+<button id="start" hidden>获取微信二维码</button>
+<small>仅连接本人账号。请勿转发二维码或验证码。若提示已有其他绑定，请保留原绑定并停止本次连接。</small>
+<button id="cancel" hidden>取消本次连接</button>
+</main>
+<script>
+const $=id=>document.getElementById(id), key=location.hash.slice(1)
+const states={
+ ready:['连接你的微信','点击下方按钮，用手机微信扫一扫。确认前请核对手机上的绑定提示。'],
+ loading:['正在获取二维码','请稍候。'],
+ wait:['请用微信扫一扫','请在手机上确认连接本人的 ClawBot。'],
+ scanned:['等待微信确认','请按手机上的提示完成连接。'],
+ pin:['核对手机验证码','仅在这里输入数字。验证码会由本机直接提交给微信。'],
+ saved:['连接成功','请回到微信，在 ClawBot 对话中发「帮助」。本页可以关闭。'],
+ bound:['检测到已有绑定','本机没有替换原绑定，请回到对话告知当前状态。'],
+ blocked:['验证已暂停','请先查看微信手机端提示，暂时不要重复扫码。'],
+ expired:['二维码已过期','可以重新获取。'],error:['暂时无法连接','请检查网络后重试。'],
+ cancelled:['连接已取消','可以关闭本页。'],offline:['本地页面已失效','请使用最新的本机连接地址。']
+}
+let done=false, last='', failures=0, busy=false
+function show(r){
+ const s=r.state
+ if(last!==s||r.detail){
+   const [a,b]=states[s]||states.error
+   $('title').textContent=a;$('info').textContent=b+(r.detail?'　'+r.detail:'')
+   $('qr').hidden=!r.qr; if(r.qr)$('qr').src='data:image/png;base64,'+r.qr;else $('qr').removeAttribute('src')
+   $('start').hidden=!['ready','expired','error'].includes(s)
+   $('verify').hidden=s!=='pin'
+   if(s==='pin'&&s!==last)$('code').focus()
+   last=s
+ }
+ done=['saved','cancelled','bound','blocked','offline'].includes(s)
+ $('cancel').hidden=done
+}
+async function call(path='status',data){
+ if(done||busy)return
+ busy=true
+ try{
+ const res=await fetch('/'+path,{method:path==='status'?'GET':'POST',headers:{'X-Local-Key':key},body:data,cache:'no-store'})
+ if(!res.ok)throw Error()
+ show(await res.json());failures=0
+ }catch{if(++failures>2)show({state:'offline'})}finally{busy=false}
+}
+$('start').onclick=()=>call('start')
+$('cancel').onclick=()=>call('cancel')
+$('submit').onclick=()=>{const code=$('code').value.trim();if(!busy&&/^[0-9]+$/.test(code)){$('code').value='';call('pin',code)}}
+$('code').onkeydown=e=>{if(e.key==='Enter')$('submit').click()}
+call();setInterval(()=>call(),900)
+</script>
+</html>
