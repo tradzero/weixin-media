@@ -19,8 +19,11 @@ from platforms import SITES as EXTRA, platform
 MIB = 1024**2
 DY = "抖音"
 XHS = "小红书"
-# Matches one DNS label under *.zjcdn.com, regardless of the selected edge.
-DY_OVERSEAS_CDN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.zjcdn\.com")
+DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+DY_OVERSEAS_CDN = re.compile(rf"{DNS_LABEL}\.zjcdn\.com")
+DY_PLAYWM = re.compile(
+    r"^(https?://aweme\.snssdk\.com/aweme/v1/)playwm(?=/?(?:[?#]|$))"
+)
 SITES = {
     DY: ("douyin.com", "iesdouyin.com"),
     XHS: ("xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com"),
@@ -28,6 +31,8 @@ SITES = {
 MEDIA = {
     DY: (
         "douyinvod.com",
+        # Some Douyin edges redirect through a nested host under free-lbv3.
+        re.compile(rf"(?:{DNS_LABEL}\.)+idouyinvod\.com"),
         "365yg.com",
         "douyinpic.com",
         "byteimg.com",
@@ -84,7 +89,12 @@ def safe(url, domains):
         if (
             u.scheme not in ("https", "http")
             or u.netloc.lower() != host
-            or not any(host == d or host.endswith("." + d) for d in domains)
+            or not any(
+                (host == d or host.endswith("." + d))
+                if isinstance(d, str)
+                else d.fullmatch(host)
+                for d in domains
+            )
         ):
             raise Problem("跳转地址不在支持范围内。")
     except ValueError:
@@ -257,6 +267,25 @@ def music_summary(music):
     return " · ".join(part for part in parts if part)
 
 
+def _douyin_video_urls(urls, audio_urls):
+    """Prefer Douyin's play endpoint without rewriting signed query values."""
+    preferred, originals = [], []
+    for url in urls:
+        if not isinstance(url, str) or not url or url in audio_urls:
+            continue
+        candidate = DY_PLAYWM.sub(r"\1play", url)
+        if candidate != url and url not in originals:
+            originals.append(url)
+        if candidate not in preferred and candidate not in audio_urls:
+            preferred.append(candidate)
+        if len(preferred) == 3 or len(originals) == 3:
+            break
+    # download() tries three addresses. Reserve a slot for the original stream.
+    if originals:
+        return (preferred[:2] + originals)[:3]
+    return preferred[:3]
+
+
 def douyin_item(item, *, album_only=False):
     music = item.get("music")
     audio = music_summary(music)
@@ -292,8 +321,10 @@ def douyin_item(item, *, album_only=False):
         return Post(DY, False, groups, audio=audio, live=live)
     if not album_only:
         urls = ((item.get("video") or {}).get("play_addr") or {}).get("url_list")
-        if urls and urls != audio_urls:
-            return Post(DY, True, [urls], audio=audio)
+        if isinstance(urls, list):
+            choices = _douyin_video_urls(urls, audio_urls)
+            if choices:
+                return Post(DY, True, [choices], audio=audio)
     raise Problem("抖音未返回可访问的媒体。")
 
 
