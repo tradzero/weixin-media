@@ -3,6 +3,8 @@ services:
     build: .
     user: "${BOT_UID:-1000}:${BOT_GID:-1000}"
     init: true
+    environment:
+      BOT_LOCAL_IPS: "${BOT_LOCAL_IPS:-}"
     stop_grace_period: 25s
     volumes:
       - type: bind

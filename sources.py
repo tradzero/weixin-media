@@ -13,14 +13,13 @@ import httpx
 from parsehub.provider_api.xhs import MOBILE_HEADERS, XHSAPI, XHSMediaType, XHSPostType
 
 from parsehub.utils.helpers import UA
+from public_net import Problem, check_transport, validate_host
 from routes import HOSTS
 from platforms import SITES as EXTRA, platform
 
 MIB = 1024**2
 DY = "抖音"
 XHS = "小红书"
-DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-DY_OVERSEAS_CDN = re.compile(rf"{DNS_LABEL}\.zjcdn\.com")
 DY_PLAYWM = re.compile(
     r"^(https?://aweme\.snssdk\.com/aweme/v1/)playwm(?=/?(?:[?#]|$))"
 )
@@ -28,37 +27,14 @@ SITES = {
     DY: ("douyin.com", "iesdouyin.com"),
     XHS: ("xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com"),
 }
-MEDIA = {
-    DY: (
-        "douyinvod.com",
-        # Some Douyin edges redirect through a nested host under free-lbv3.
-        re.compile(rf"(?:{DNS_LABEL}\.)+idouyinvod\.com"),
-        "365yg.com",
-        "douyinpic.com",
-        "byteimg.com",
-        "snssdk.com",
-        "douyin.com",
-        "iesdouyin.com",
-        "bytecdn.cn",
-        "pstatp.com",
-        "douyinstatic.com",
-        "douyinvideo.net",
-    ),
-    XHS: ("xhscdn.com", "xhscdn.net", "xiaohongshu.com"),
-}
 REFERER = {DY: "https://www.iesdouyin.com/", XHS: "https://www.xiaohongshu.com/"}
 
 
 for key, site_config in EXTRA.items():
-    if site_config.media:
+    if site_config.enabled:
         SITES[key] = site_config.domains
-        MEDIA[key] = tuple(site_config.media.split())
         REFERER[key] = site_config.origin
 SITES["bilibili"] += ("api.bilibili.com",)
-
-
-class Problem(Exception):
-    """Only explicitly authored messages are safe to show in chat."""
 
 
 @dataclass
@@ -80,22 +56,19 @@ class Post:
         return EXTRA[self.platform].name if self.platform in EXTRA else self.platform
 
 
-def safe(url, domains):
+def safe(url, domains=None):
+    """Share pages require platform domains. Media destinations are checked by IP."""
     if not isinstance(url, str) or len(url) > 8192 or re.search(r"[\x00-\x20\\]", url):
         raise Problem("链接格式无效。")
     try:
         u = urlsplit(url)
         host = (u.hostname or "").lower()
-        if (
-            u.scheme not in ("https", "http")
-            or u.netloc.lower() != host
-            or not any(
-                (host == d or host.endswith("." + d))
-                if isinstance(d, str)
-                else d.fullmatch(host)
-                for d in domains
-            )
-        ):
+        authority = f"[{host}]" if ":" in host else host
+        if u.scheme not in ("https", "http") or u.netloc.lower() != authority:
+            raise Problem("跳转地址不在支持范围内。")
+        if domains is None:
+            validate_host(host)
+        elif not any(host == d or host.endswith("." + d) for d in domains):
             raise Problem("跳转地址不在支持范围内。")
     except ValueError:
         raise Problem("链接格式无效。") from None
@@ -132,10 +105,9 @@ async def fetch(
     client, url, site, *, media=False, method="GET", byte_range=None, ranges=None
 ):
     label = EXTRA[site].name if site in EXTRA else site
-    domains = (MEDIA if media else SITES)[site]
-    hop_domains = domains
+    domains = None if media else SITES[site]
     for _ in range(6):
-        url = safe(url, hop_domains)
+        url = safe(url, domains)
         if site in EXTRA and not media and urlsplit(url).hostname not in domains:
             if site == "weibo" and "passport" in (urlsplit(url).hostname or ""):
                 raise Problem("微博要求访客验证，未取得公开内容。")
@@ -165,6 +137,8 @@ async def fetch(
                 f"{a}-{a + n - 1}" for a, n in ranges
             )
         request = client.build_request(method, url, headers=headers)
+        if media:
+            check_transport(client, request.url)
         if "Cookie" not in headers:
             request.headers.pop("cookie", None)
         # Some CDN connections close during TLS negotiation. Only repeat safe
@@ -188,13 +162,6 @@ async def fetch(
         try:
             if r.is_redirect:
                 url = urljoin(str(r.url), r.headers["location"])
-                # Only the immediate redirect from Douyin's play host may use this CDN.
-                hop_domains = domains
-                if media and site == DY and r.url.host == "aweme.snssdk.com":
-                    target = urlsplit(url)
-                    host = target.hostname or ""
-                    if target.scheme == "https" and DY_OVERSEAS_CDN.fullmatch(host):
-                        hop_domains = (host,)
                 continue
             if r.status_code not in (200, 206):
                 raise Problem(

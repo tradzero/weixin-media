@@ -53,15 +53,19 @@ class DouyinPlayback(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200)
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            for url in (VOD, "https://edge.idouyinvod.com/clip"):
-                async with fetch(client, url, DY, media=True, method="HEAD"):
+            for site, url in (
+                (DY, VOD),
+                (DY, "https://edge.idouyinvod.com/clip"),
+                (DY, "https://idouyinvod.com/clip"),
+                (XHS, VOD),
+                (XHS, "https://new.cdn.example.org/clip"),
+            ):
+                async with fetch(client, url, site, media=True, method="HEAD"):
                     pass
             for site, media, url in (
                 (DY, False, VOD),
-                (XHS, True, VOD),
-                (DY, True, "https://idouyinvod.com/clip"),
-                (DY, True, "https://otheridouyinvod.com/clip"),
-                (DY, True, "https://edge.idouyinvod.com.invalid/clip"),
+                (XHS, False, VOD),
+                (DY, True, "https://localhost/clip"),
                 (DY, True, "https://a..idouyinvod.com/clip"),
                 (DY, True, "https://user@edge.idouyinvod.com/clip"),
                 (DY, True, "https://edge.idouyinvod.com:8443/clip"),
@@ -70,7 +74,7 @@ class DouyinPlayback(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(Problem):
                         async with fetch(client, url, site, media=media):
                             self.fail()
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 5)
         self.assertEqual(extract(VOD), [])
 
     async def test_download_uses_preferred_stream_or_falls_back_after_failure(self):

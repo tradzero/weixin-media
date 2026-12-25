@@ -18,7 +18,7 @@ from parsehub.provider_api.instagram import InstagramAPI
 
 from platforms import SITES, platform
 from xvideo import XReader
-from sources import MEDIA, MIB, Post, Problem, fetch, read_limited, safe
+from sources import MIB, Post, Problem, fetch, read_limited, safe
 
 # Invoke only the reviewed metadata readers on canonical posts. Never call
 # ParseHub.download, generic yt-dlp, or an automatic URL resolver on user input.
@@ -42,13 +42,13 @@ READERS = {
 READERS["twitter"] = XReader
 
 
-def choices(key, raw):
+def choices(raw):
     urls = []
     for u in raw:
         if not isinstance(u, str):
             continue
         try:
-            u = safe("https:" + u if u.startswith("//") else u, MEDIA[key])
+            u = safe("https:" + u if u.startswith("//") else u)
         except Problem:
             continue
         if u not in urls:
@@ -62,7 +62,7 @@ def normalize(key, refs, *, video_stream=False, audio_streams=None):
     for ref in refs if isinstance(refs, (tuple, list)) else [refs]:
         if not isinstance(ref, (ImageRef, VideoRef, LivePhotoRef, AniRef)):
             continue
-        addresses = choices(key, [ref.url, *(ref.backup_urls or [])])
+        addresses = choices([ref.url, *(ref.backup_urls or [])])
         if not addresses:
             raise Problem(
                 f"{SITES[key].name}返回了暂不支持的媒体地址，未发送残缺作品。"
@@ -72,7 +72,7 @@ def normalize(key, refs, *, video_stream=False, audio_streams=None):
             isinstance(ref, AniRef) and ref.ext in {"mp4", "mov"}
         ):
             videos.add(len(groups))
-        elif isinstance(ref, LivePhotoRef) and (clips := choices(key, [ref.video_url])):
+        elif isinstance(ref, LivePhotoRef) and (clips := choices([ref.video_url])):
             live[len(groups) - len(videos)] = clips
     if not groups:
         raise Problem(f"{SITES[key].name}没有返回可用的公开图片或视频。")
@@ -177,7 +177,7 @@ async def bilibili(client, url):
     audio_streams = []
     if audios:
         a = max(audios, key=lambda a: a.get("bandwidth", 0))
-        audio_streams = choices("bilibili", [a["baseUrl"], *(a.get("backupUrl") or [])])
+        audio_streams = choices([a["baseUrl"], *(a.get("backupUrl") or [])])
     return normalize(
         "bilibili",
         VideoRef(url=v["baseUrl"], backup_urls=v.get("backupUrl") or []),
@@ -329,7 +329,7 @@ async def resolve_extra(client, key, url):
 
 async def public_post(client, key, url):
     name = SITES[key].name
-    if not SITES[key].media:
+    if not SITES[key].enabled:
         raise Problem(f"{name}的解析器要求登录，目前未启用。")
     try:
         async with asyncio.timeout(45):

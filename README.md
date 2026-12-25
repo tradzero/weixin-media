@@ -425,6 +425,8 @@ services:
 
 支持抖音、小红书、B 站、快手、微信公众号、X 等平台的部分公开分享链接。平台登录要求、媒体有效期和页面结构会影响结果。具体站点和作品路径见 [platforms.py](platforms.py) 和 [routes.py](routes.py)。公众号文章只取配图。
 
+分享链接仍按平台和作品路径识别。解析得到的媒体地址可以使用任意公网 CDN，图片、视频、实况、独立音轨和 X 分片都适用。媒体请求使用 HTTPS，不携带平台 Cookie。每次新建连接时检查全部 DNS 结果，遇到内网、本机或云元数据地址会拒绝整组结果。重定向和重试也执行相同检查。使用返回 `198.18.0.0/15` 等保留地址的 Fake-IP DNS 时，请让服务使用真实公网解析。
+
 抖音普通视频默认无需配置 Cookie。分享页返回带平台水印的播放地址时，程序优先尝试对应的无平台水印版本，获取失败时回退到原地址。最终画面取决于平台返回的文件，作者嵌入画面中的标记会保留。图集和实况沿用原来的处理方式。
 
 单个作品最多处理 50 项媒体，源文件处理上限为 550 MiB，单张图片上限为 25 MiB。单个视频和压缩包的发送上限为 120 MiB。大视频按关键帧无重编码分段。以上均为本项目配置。
@@ -449,6 +451,7 @@ python3.12 -m venv .venv
 | [bot.py](bot.py)、[common.py](common.py)、[login.py](login.py) | 长轮询、绑定、会话锁、消息去重和回执确认 |
 | [routes.py](routes.py)、[platforms.py](platforms.py) | 指令、链接识别及站点范围 |
 | [sources.py](sources.py)、[aggregate.py](aggregate.py)、[xvideo.py](xvideo.py) | 分享页解析、平台适配和媒体来源检查 |
+| [public_net.py](public_net.py) | 校验公网地址，直连已检查的 IP，保留原域名进行 HTTPS 验证 |
 | [media.py](media.py) | 媒体校验、封装、分段和 ZIP |
 | [service.py](service.py) | 发送队列、分页、失败处理和本机提醒 |
 | [mac/](mac/) | 可选的 macOS 通知组件 |
@@ -457,6 +460,7 @@ python3.12 -m venv .venv
 ## 运行状态与隐私
 
 - `BOT_STATE_DIR` 指定独立的私有状态目录。目录归运行用户所有，权限应为 `0700`。凭据以文件保存，状态目录应位于仓库之外。
+- 自动拦截当前网络接口上的 IP。若云端 NAT 公网 IP 或 Docker 宿主机公网 IP 在服务内不可见，可用环境变量 `BOT_LOCAL_IPS` 补充，多个 IP 用空格分隔。systemd 可通过 `sudo systemctl edit weixin-media.service` 在 `[Service]` 下添加 `Environment="BOT_LOCAL_IPS=你的公网IP"` 并重启服务。Docker Compose 可在本地 `.env` 中设置 `BOT_LOCAL_IPS` 后重建容器。公网 IP 变化后需同步更新。
 - 不要让多个轮询进程使用同一份绑定。实况进度在重启后会丢失，更新前应检查是否还有任务或未发送的内容。
 - `管理后台服务.command` 在 macOS 上管理 LaunchAgent，在 Linux 上调用 `linux/service.sh`。两种方式的 `stop` 都会停用自启。
 - `LISTEN` 表示开始监听，`POLL_OK` 表示本次启动后首次收到有效长轮询响应。服务端接受消息和手机端实际播放需要分别验证。

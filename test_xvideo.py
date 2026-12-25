@@ -74,7 +74,7 @@ class XVideo(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(post.urls[1], ["https://pbs.twimg.com/a?name=orig"])
         self.assertEqual(post.urls[2], [MASTER + "?k=2", MP4 + "?k=2"])
 
-    def test_no_muxed_audio_or_untrusted_host(self):
+    def test_cross_cdn_playlists_keep_format_and_address_checks(self):
         self.assertTrue(
             select_variant(INDEX.splitlines(), MASTER).endswith("/high.m3u8")
         )
@@ -91,8 +91,16 @@ class XVideo(unittest.IsolatedAsyncioTestCase):
                 INDEX.replace(',URI="mp4a/sound.m3u8"', "").splitlines(), MASTER
             )
         )
+        edge = "https://other.edge.example.org/v.m3u8"
+        self.assertEqual(
+            select_variant(INDEX.replace("high.m3u8", edge).splitlines(), MASTER), edge
+        )
+        part = "https://stream.example.net/part.m4s"
+        self.assertEqual(
+            segments(CHILD.replace("two.m4s", part).splitlines(), MASTER)[1][-1], part
+        )
         for uri in (
-            "https://evil.invalid/v.m3u8",
+            "https://192.168.0.1/v.m3u8",
             "https://video.twimg.com@127.0.0.1/v.m3u8",
             "mp4a/sound.m3u8",
         ):

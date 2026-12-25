@@ -17,15 +17,16 @@ CDN = "https://cdn.douyinvod.com/mock.mp4?token=secret"
 
 
 class Requests(unittest.IsolatedAsyncioTestCase):
-    async def test_douyin_overseas_play_redirect(self):
+    async def test_media_redirects_across_unlisted_cdns(self):
         play = "https://aweme.snssdk.com/aweme/v1/play/"
         hosts = (
             "v5-dy-ov-experiment.zjcdn.com",
             "v3-dy-o.zjcdn.com",
-            "other.zjcdn.com",
+            "new.edge.example.org",
         )
         for method, host in product(("HEAD", "GET"), hosts):
             target = f"https://{host}/clip?signature=mock%2Fvalue"
+            final = "https://another.example.net/video"
             calls = []
 
             def request(req):
@@ -34,6 +35,8 @@ class Requests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("cookie", req.headers)
                 if len(calls) == 1:
                     return httpx.Response(302, headers={"location": target})
+                if len(calls) == 2:
+                    return httpx.Response(307, headers={"location": final})
                 return httpx.Response(200, headers={"content-type": "video/mp4"})
 
             async with httpx.AsyncClient(
@@ -41,28 +44,22 @@ class Requests(unittest.IsolatedAsyncioTestCase):
             ) as c:
                 async with fetch(c, play, DY, media=True, method=method) as r:
                     self.assertEqual(r.status_code, 200)
-            self.assertEqual(calls, [play, target])
+            self.assertEqual(calls, [play, target, final])
 
-    async def test_douyin_overseas_host_is_only_allowed_for_one_play_redirect(self):
+    async def test_page_redirects_and_unsafe_media_still_blocked(self):
         play = "https://aweme.snssdk.com/aweme/v1/play/"
         host = "v5-dy-ov-experiment.zjcdn.com"
         target = f"https://{host}/clip"
         for start, media, redirects in [
-            (target, True, []),
             (DY_URL, False, [target]),
-            (CDN, True, [target]),
-            (play, True, ["https://zjcdn.com/clip"]),
-            (play, True, ["https://notzjcdn.com/clip"]),
             (play, True, ["https://-invalid.zjcdn.com/clip"]),
             (play, True, ["https://" + "a" * 64 + ".zjcdn.com/clip"]),
-            (play, True, [f"https://sub.{host}/clip"]),
-            (play, True, [f"https://{host}.invalid/clip"]),
             (play, True, [f"https://user@{host}/clip"]),
             (play, True, [f"https://{host}:8443/clip"]),
-            (play, True, [f"http://{host}/clip"]),
-            (play, True, [target, target]),
-            (play, True, [target, "https://v3-dy-o.zjcdn.com/clip"]),
             (play, True, [target, "https://127.0.0.1/private"]),
+            (CDN, True, [target, "http://169.254.169.254/latest/"]),
+            (CDN, True, [target, "//[fd00:ec2::254]/latest/"]),
+            (CDN, True, [target] * 6),
         ]:
             calls = []
 
@@ -77,7 +74,7 @@ class Requests(unittest.IsolatedAsyncioTestCase):
                 async with httpx.AsyncClient(
                     transport=httpx.MockTransport(request)
                 ) as c:
-                    with self.assertRaisesRegex(Problem, "跳转地址"):
+                    with self.assertRaises(Problem):
                         async with fetch(c, start, DY, media=media):
                             self.fail()
                 self.assertEqual(len(calls), len(redirects))

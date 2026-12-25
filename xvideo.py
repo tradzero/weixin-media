@@ -52,13 +52,9 @@ def is_playlist(url):
 
 
 def checked(base, path, suffix, *, audio=False):
-    addr = safe(urljoin(base, path), ("video.twimg.com",))
+    addr = safe(urljoin(base, path))
     u = urlsplit(addr)
-    if (
-        u.hostname != "video.twimg.com"
-        or not u.path.endswith(suffix)
-        or ("/mp4a/" in u.path) != audio
-    ):
+    if not u.path.endswith(suffix) or ("/mp4a/" in u.path) != audio:
         raise Problem("X 媒体分片地址不受支持。")
     return addr
 
@@ -191,11 +187,7 @@ async def assemble(client, master, path, cap, check_init, check_audio=None):
             raise Problem("X 媒体超过本机处理上限。")
         async with fetch(client, url, "twitter", media=True) as r:
             mime = r.headers.get("content-type", "").lower()
-            if (
-                urlsplit(str(r.url)).hostname != "video.twimg.com"
-                or mime.startswith("text/")
-                or (not audio and mime.startswith("audio/"))
-            ):
+            if mime.startswith("text/") or (not audio and mime.startswith("audio/")):
                 raise Problem("X 未返回有效的媒体分片。")
             return await read_limited(r, limit)
 

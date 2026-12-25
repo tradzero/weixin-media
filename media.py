@@ -10,6 +10,7 @@ import zipfile
 import httpx
 from PIL import Image
 
+from public_net import public_client
 from sources import MIB, Problem, fetch, read_limited, resolve
 
 LIMIT = 120 * MIB
@@ -363,9 +364,7 @@ async def prepare(link, folder):
     if shutil.disk_usage(folder).free < 1300 * MIB:
         raise Problem("本机可用空间不足，请稍后再试。")
     async with asyncio.timeout(480):
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(35, connect=12), trust_env=False
-        ) as client:
+        async with public_client(timeout=httpx.Timeout(35, connect=12)) as client:
             post = await resolve(client, link)
             files = await download(client, post, folder)
             return files, post
@@ -376,7 +375,7 @@ async def live_video(site, choices, dest):
     if shutil.disk_usage(dest.parent).free < 3 * LIMIT:
         raise Problem("本机空间不足。")
     async with asyncio.timeout(90):
-        async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        async with public_client(timeout=20) as client:
             for addr in choices[:3]:
                 try:
                     async with fetch(client, addr, site, media=True) as r:

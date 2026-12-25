@@ -70,6 +70,8 @@ SOFTWARE.
 | --- | --- |
 | [FFmpeg / ffprobe](https://ffmpeg.org/legal.html) | 独立命令行工具，用于媒体检查、封装和分段。许可取决于所用构建及其启用的组件。 |
 | [HTTPX](https://github.com/encode/httpx) | 异步网络请求 |
+| [httpcore](https://github.com/encode/httpcore) | HTTP 连接池与 TCP 连接控制 |
+| [ifaddr](https://github.com/pydron/ifaddr) | 枚举本机网络接口地址 |
 | [aiohttp](https://github.com/aio-libs/aiohttp) | 本机扫码登录页面 |
 | [python-qrcode](https://github.com/lincolnloop/python-qrcode) | 登录二维码生成 |
 | [Pillow](https://github.com/python-pillow/Pillow) | 图片读取、校验与格式转换 |

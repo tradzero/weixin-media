@@ -256,10 +256,15 @@ class Platforms(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(post.live, {2: [VID]})
         self.assertEqual(len(post.urls), 4)
         self.assertFalse(post.video)
+        for key, site in SITES.items():
+            if site.enabled:
+                with self.subTest(key=key):
+                    image = "https://new.edge.example.org/image"
+                    self.assertEqual(
+                        normalize(key, ImageRef(url=image)).urls, [[image]]
+                    )
         with self.assertRaises(Problem):
-            normalize(
-                "twitter", ImageRef(url="https://twimg.com.attacker.invalid/image")
-            )
+            normalize("twitter", ImageRef(url="https://10.0.0.1/image"))
         with self.assertRaises(Problem):
             normalize("twitter", MusicRef(url=VID))
         self.assertEqual(

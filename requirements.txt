@@ -1,5 +1,7 @@
 weixin-ilink-client==0.1.0
 httpx==0.29.0
+httpcore==1.0.9
+ifaddr==0.2.0
 qrcode==8.3.1
 pillow==13.0.0
 aiohttp==3.14.5
