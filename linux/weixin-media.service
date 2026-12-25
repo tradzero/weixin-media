@@ -1,0 +1,36 @@
+[Unit]
+Description=Weixin Media private iLink worker
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/weixin-media/credentials.json
+StartLimitIntervalSec=600
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=weixin-media
+Group=weixin-media
+WorkingDirectory=/opt/weixin-media/app
+Environment=BOT_STATE_DIR=/var/lib/weixin-media
+Environment=XDG_CACHE_HOME=/var/cache/weixin-media
+Environment=PYTHONNOUSERSITE=1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/weixin-media/runtime/bin/python -B -u /opt/weixin-media/app/bot.py
+StateDirectory=weixin-media
+StateDirectoryMode=0700
+CacheDirectory=weixin-media
+CacheDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=45s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

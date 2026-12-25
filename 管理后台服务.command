@@ -1,6 +1,9 @@
-#!/bin/zsh
-# Manage the current user's installed LaunchAgent. Does not touch WeChat UI.
+#!/bin/bash
+# Use the native service manager on each platform.
 set -eu
+if [[ $(uname -s) == Linux ]]; then
+    exec "$(dirname -- "$0")/linux/service.sh" "$@"
+fi
 umask 077
 label=local.weixin-media.bot
 domain="gui/$(id -u)"
@@ -14,7 +17,7 @@ fi
 show_service_status() {
     local details
     if details="$(launchctl print "$job" 2>/dev/null)"; then
-        print -r -- "$details" | awk '/^[[:space:]]*(state|pid|last exit code|runs) = / && !seen[$1]++ {print}'
+        printf '%s\n' "$details" | awk '/^[[:space:]]*(state|pid|last exit code|runs) = / && !seen[$1]++ {print}'
     else
         echo '当前未加载。'
     fi

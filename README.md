@@ -2,7 +2,7 @@
 
 在个人微信 ClawBot 会话中处理带链接的分享文案，按顺序返回图片、图集或视频。程序通过 iLink 长轮询接收消息，只响应绑定用户。链接识别和媒体处理在本机完成，无需控制桌面微信或配置模型密钥。
 
-**快速导航**　[macOS 登录自启](#macos-launchd) · [Docker 部署](#docker-compose) · [更新与恢复](#upgrade) · [常见问题](#常见问题) · [会话指令](#会话指令)
+**快速导航**　[macOS 登录自启](#macos-launchd) · [Linux systemd](#linux-systemd) · [Docker 部署](#docker-compose) · [更新与恢复](#upgrade) · [常见问题](#常见问题) · [会话指令](#会话指令)
 
 ## 项目基础与致谢
 
@@ -22,7 +22,8 @@
 | 使用环境 | 推荐方式 | 需要准备 |
 | --- | --- | --- |
 | 日常使用的 Mac | [macOS 登录自启](#macos-launchd) | Homebrew、当前用户的图形登录会话 |
-| 常开的 Linux 服务器 | [Docker Compose](#docker-compose) | Git、Docker Engine、Compose v2 |
+| 原生 Linux 服务器 | [systemd 开机自启](#linux-systemd) | Ubuntu 24.04、带 sudo 权限的普通账号 |
+| 已有 Docker 的服务器 | [Docker Compose](#docker-compose) | Git、Docker Engine、Compose v2 |
 | 已经装好，只想升级 | [更新与恢复](#upgrade) | 先确认部署方式与状态目录 |
 
 先在手机微信中确认可以使用 **ClawBot**。选择一种部署方式，同一份绑定只运行一个实例。请只处理有权使用的内容。登录页会显示二维码，终端打印的完整登录地址含临时密钥，请勿转发、截图公开或写入日志。
@@ -138,6 +139,89 @@ cd "$HOME/Library/Application Support/WeixinMedia/app" && ./管理后台服务.c
 
 可选的本机发送中断提醒依赖 Xcode Command Line Tools。首次安装时在 `app` 目录运行 `./mac/build.sh "$HOME/Library/Application Support/WeixinMedia"`，然后运行 `./mac/测试Mac通知.command`，按提示授权。已有同名通知组件时构建脚本会停止，日常更新无需重复安装。
 
+<a name="linux-systemd"></a>
+
+### Linux · systemd 开机自启
+
+以下步骤适用于使用 systemd 的 Ubuntu 24.04。程序使用 Python 3.12，依赖版本较旧的系统可选 [Docker Compose](#docker-compose)。服务器只需主动连接微信、分享站点和媒体 CDN，无需桌面环境或开放登录端口。常规解析会检查数据分区是否至少剩余 1,300 MiB。媒体下载客户端设置了 `trust_env=False`，只设置 `HTTPS_PROXY` 不会改变这部分请求的出口。
+
+**1. 安装系统依赖和服务**
+
+用同一个有 sudo 权限的普通账号安装和更新。请勿以 root 身份运行[管理脚本](linux/service.sh)。脚本按需调用 sudo，使用独立的 `weixin-media` 系统账号运行机器人。已有安装请看[更新流程](#linux-update)。
+
+```bash
+(
+  set -eu
+  umask 022
+  BASE=/opt/weixin-media
+  if [ "$(id -u)" = 0 ] || [ "$(ps -p 1 -o comm=)" != systemd ]; then
+    echo "请在使用 systemd 的主机上以普通账号执行。"
+    exit 1
+  fi
+  if [ -e "$BASE" ] || [ -L "$BASE" ]; then
+    echo "安装目录已存在，请先检查已有安装。"
+    exit 1
+  fi
+  sudo apt-get update
+  sudo apt-get install -y git ca-certificates python3.12-venv ffmpeg
+  sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 "$BASE"
+  git clone --branch main https://github.com/tradzero/weixin-media.git "$BASE/app"
+  cd "$BASE/app"
+  ./linux/service.sh install
+)
+```
+
+`install` 创建服务账号和目录，安装 Python 依赖，运行 `pip check` 和离线测试，再校验并安装 [weixin-media.service](linux/weixin-media.service)。此时尚未启动轮询。若依赖下载中断，修复网络后可进入 `/opt/weixin-media/app` 重试 `./linux/service.sh install`。脚本会拒绝覆盖已有的同名服务。
+
+| 路径 | 内容 |
+| --- | --- |
+| `/opt/weixin-media/app`、`/opt/weixin-media/runtime` | 源码与虚拟环境，由安装账号维护 |
+| `/var/lib/weixin-media` | 绑定、游标、队列、会话锁和待发送媒体，权限 `0700` |
+| `/var/cache/weixin-media` | 可重建的工具缓存，权限 `0700` |
+| `/etc/systemd/system/weixin-media.service` | 系统级服务配置。自定义设置建议使用 `sudo systemctl edit weixin-media.service` 单独保存 |
+
+**2. 在服务器上启动绑定，回到个人电脑扫码**
+
+若从 Mac 或容器迁移，先完成待发任务并停止原实例。跨主机的会话锁无法阻止重复轮询。在服务器 SSH 终端运行下列命令，保持连接。
+
+```bash
+cd /opt/weixin-media/app && ./linux/service.sh login
+```
+
+服务器会打印临时地址 `http://127.0.0.1:端口/#…`。在个人电脑另开终端，将下面两处 `55123` 都替换为实际端口，并替换服务器账号与主机名。
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:55123:127.0.0.1:55123 user@server
+```
+
+在个人电脑的浏览器打开服务器打印的完整地址。保留 `127.0.0.1`、原端口和 `#` 后面的临时密钥。换成 `localhost` 或更改端口会触发登录页校验，返回 403。若本地端口被占用，结束本轮登录后重新运行 `login` 获取新端口。
+
+用手机扫码并确认。等服务器显示「凭据已保存」和「空闲」后，按 Ctrl+C 关闭转发。已有绑定时会显示 `LOGIN saved` 并跳过扫码。若仍显示「未绑定」，重新执行本步。
+
+**3. 启动和验收**
+
+```bash
+cd /opt/weixin-media/app && ./linux/service.sh start
+```
+
+```bash
+cd /opt/weixin-media/app && ./linux/service.sh status
+sudo journalctl -b -u weixin-media.service -n 40 -f
+```
+
+确认 `UnitFileState=enabled`、`ActiveState=active`。查看本次启动日志，依次出现 `LISTEN` 和 `POLL_OK` 后，在 ClawBot 发「帮助」验证收发。按 Ctrl+C 退出日志跟踪。退出 SSH 后服务继续运行，下次开机自动启动。
+
+| 在 `/opt/weixin-media/app` 中运行 | 作用 |
+| --- | --- |
+| `./linux/service.sh status` | 查看进程、自启状态、本地绑定和会话锁 |
+| `./linux/service.sh logs` | 查看本次开机以来最近 40 行服务日志 |
+| `./linux/service.sh restart` | 重启服务，保留自启设置 |
+| `./linux/service.sh stop` | 停止并停用开机自启，保留绑定 |
+| `./linux/service.sh start` | 启用开机自启并启动 |
+| `./linux/service.sh update` | [检查并更新](#linux-update)，保留自启设置 |
+
+只想临时暂停时，用 `sudo systemctl stop weixin-media.service`，再用 `sudo systemctl start weixin-media.service` 恢复。Linux 上也可使用 `./管理后台服务.command status` 等同名子命令，`./启动媒体助手.command` 默认执行 `start`。Linux 不会弹出 Mac 通知，发送中断可在日志中查看 `delivery-paused`。
+
 ### Docker Compose
 
 以下命令面向原生 Linux 上的 Docker Engine 和 Compose v2。使用同一个有 Docker 权限的普通用户完成安装、登录和更新。首次绑定需要在浏览器里打开本机地址，远程服务器可以通过 SSH 转发。宿主机无需额外安装 Python 或 FFmpeg。
@@ -244,6 +328,50 @@ services:
 )
 ```
 
+<a name="linux-update"></a>
+
+**Linux systemd**　使用安装时的普通账号。升级前保存 `git rev-parse HEAD` 输出的提交号。直接运行更新脚本，由它检查并拉取新版本。提前执行 `git pull` 会让脚本误以为程序已经更新，跳过依赖和服务配置同步。
+
+```bash
+(
+  set -eu
+  cd /opt/weixin-media/app
+  git rev-parse HEAD
+  ./linux/service.sh update
+  ./linux/service.sh status
+  ./linux/service.sh logs
+)
+```
+
+- 工作区需干净、位于 `main` 分支且能快进到 `origin/main`。服务文件有本地修改时先核对差异。没有新提交时跳过重启。
+- 脚本在临时目录校验新版本的服务文件并运行离线测试。依赖有变化时，先准备安装包并在独立虚拟环境中测试。预检失败不会停止原服务。
+- 通过预检后才暂停正在运行的实例，快进源码，按需更新依赖和服务文件。只有更新前正在运行的实例会重新启动。已停用的实例保持停用。绑定和队列继续使用 `/var/lib/weixin-media`。
+- 如果停机后某一步失败，脚本会退出。先检查报错和当前 Git 提交，修复后再启动。若要退回旧版，先停止服务，在干净的源码目录中运行 `git switch --detach <更新前提交号>`，按下面的步骤恢复该提交的依赖和服务文件。
+
+<details>
+<summary>Linux 恢复命令（已停止服务并切回目标提交后执行）</summary>
+
+只适用于使用仓库原版服务文件的安装。先检查 `git rev-parse HEAD` 和 `systemctl cat weixin-media.service`，确认可以覆盖系统中的主服务文件。保留已有的状态目录和单独的自定义配置。原本停用的服务可以跳过最后两条启动和查看日志的命令。
+
+```bash
+(
+  set -eu
+  umask 022
+  cd /opt/weixin-media/app
+  PY=/opt/weixin-media/runtime/bin/python
+  "$PY" -m pip install --only-binary=:all: --no-binary=signerpy -r requirements.txt
+  "$PY" -m pip check
+  "$PY" -B -m unittest -q
+  systemd-analyze verify linux/weixin-media.service
+  sudo install -o root -g root -m 0644 linux/weixin-media.service /etc/systemd/system/weixin-media.service
+  sudo systemctl daemon-reload
+  sudo systemctl start weixin-media.service
+  ./linux/service.sh logs
+)
+```
+
+</details>
+
 **Docker**　先构建候选镜像，再替换容器。只执行 `docker compose restart` 不会应用新的代码。更新时继续使用原来的 `.env`、项目名和挂载目录。
 
 ```bash
@@ -273,8 +401,9 @@ services:
 | --- | --- |
 | 扫码页打不开 | 登录进程需保持运行。每次使用新打印的完整地址，保留 `#` 后的临时密钥。远程访问检查 SSH 隧道的端口 |
 | 报状态目录权限错误 | 确认目录是实际目录、归运行用户所有且权限为 `0700`。Docker 另查 `.env` 的 UID、GID 和 `docker compose config` 中的挂载路径 |
-| 启动后提示未绑定 | 确认登录和常驻进程使用同一目录。macOS 检查 `BOT_STATE_DIR`，Docker 检查宿主机目录是否挂到 `/state` |
-| 有进程但没有回复 | 先检查本次启动的 `POLL_OK` 和 `HALT`。Mac 另查 `~/Library/Application Support/WeixinMedia/startup.log` 与 `state/service.log`，Docker 查看 `docker compose logs --tail 50 bot`。只响应绑定本人的文本消息 |
+| 启动后提示未绑定 | 确认登录和常驻进程使用同一目录。macOS 检查 `BOT_STATE_DIR`，Linux systemd 检查服务账号和 `/var/lib/weixin-media`，Docker 检查宿主机目录是否挂到 `/state` |
+| 有进程但没有回复 | 先检查本次启动的 `POLL_OK` 和 `HALT`。Mac 另查 `~/Library/Application Support/WeixinMedia/startup.log` 与 `state/service.log`，Linux 运行 `./linux/service.sh logs`，Docker 查看 `docker compose logs --tail 50 bot`。只响应绑定本人的文本消息 |
+| systemd 提示 `start-limit-hit` | 异常退出后每隔 45 秒重试，10 分钟内最多启动 4 次。先排查绑定与网络，修复后执行 `sudo systemctl reset-failed weixin-media.service` 和 `sudo systemctl start weixin-media.service` |
 | 同一绑定已被占用 | 找到并停止重复进程，不要删除锁文件。若服务在另一台机器上，也先检查该机器是否仍在轮询 |
 
 ## 会话指令
@@ -321,12 +450,13 @@ python3.12 -m venv .venv
 | [media.py](media.py) | 媒体校验、封装、分段和 ZIP |
 | [service.py](service.py) | 发送队列、分页、失败处理和本机提醒 |
 | [mac/](mac/) | 可选的 macOS 通知组件 |
+| [linux/](linux/) | systemd 服务文件和安装、管理、更新脚本 |
 
 ## 运行状态与隐私
 
 - `BOT_STATE_DIR` 指定独立的私有状态目录。目录归运行用户所有，权限应为 `0700`。凭据以文件保存，状态目录应位于仓库之外。
 - 不要让多个轮询进程使用同一份绑定。实况进度在重启后会丢失，更新前应检查是否还有任务或未发送的内容。
-- `管理后台服务.command` 的 `status` 和 `logs` 子命令用于查看已安装的 macOS LaunchAgent。该脚本依赖已有的本机安装。停止服务的选项也会停用登录自启。
+- `管理后台服务.command` 在 macOS 上管理 LaunchAgent，在 Linux 上调用 `linux/service.sh`。两种方式的 `stop` 都会停用自启。
 - `LISTEN` 表示开始监听，`POLL_OK` 表示本次启动后首次收到有效长轮询响应。服务端接受消息和手机端实际播放需要分别验证。
 - 源码使用 `main` 分支维护，版本通过 Git 标签标记。仓库不包含登录状态、个人运行日志或部署密钥。提交代码不会自动更新本地常驻服务。
 

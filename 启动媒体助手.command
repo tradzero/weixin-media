@@ -1,7 +1,13 @@
-#!/bin/zsh
+#!/bin/bash
 set -eu
+cd -- "$(dirname -- "$0")"
+if [[ $(uname -s) == Linux ]]; then
+  if [[ $# == 0 ]]; then
+    set -- start
+  fi
+  exec ./linux/service.sh "$@"
+fi
 umask 077
-cd -- "${0:A:h}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 if [[ -z "${BOT_STATE_DIR:-}" && -f "$HOME/Library/LaunchAgents/local.weixin-media.bot.plist" && -x "./管理后台服务.command" ]]; then
   if [[ $# == 0 ]]; then
