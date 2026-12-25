@@ -163,7 +163,7 @@ cd "$HOME/Library/Application Support/WeixinMedia/app" && ./管理后台服务.c
     exit 1
   fi
   sudo apt-get update
-  sudo apt-get install -y git ca-certificates python3.12-venv ffmpeg
+  sudo apt-get install -y git ca-certificates python3.12-venv ffmpeg curl
   sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0755 "$BASE"
   git clone --branch main https://github.com/tradzero/weixin-media.git "$BASE/app"
   cd "$BASE/app"
@@ -426,6 +426,8 @@ services:
 支持抖音、小红书、B 站、快手、微信公众号、X 等平台的部分公开分享链接。平台登录要求、媒体有效期和页面结构会影响结果。具体站点和作品路径见 [platforms.py](platforms.py) 和 [routes.py](routes.py)。公众号文章只取配图。
 
 分享链接仍按平台和作品路径识别。解析得到的媒体地址可以使用任意公网 CDN，图片、视频、实况、独立音轨和 X 分片都适用。媒体请求使用 HTTPS，不携带平台 Cookie。每次新建连接时检查全部 DNS 结果，遇到内网、本机或云元数据地址会拒绝整组结果。重定向和重试也执行相同检查。使用返回 `198.18.0.0/15` 等保留地址的 Fake-IP DNS 时，请让服务使用真实公网解析。
+
+B 站视频详情或播放信息接口返回 HTTP 412 时，程序会用系统 `curl` 通过已校验的公网 IPv4 再查一次公开元数据。该次解析的后续视频接口沿用 `curl`，不携带 Cookie，不跟随跳转。若仍被拒绝，消息会标明失败的步骤。Linux 老版本安装可用 `curl --version` 检查，缺少时运行 `sudo apt-get install curl`。Docker 镜像已包含此工具。B 站媒体优先使用默认 HTTPS 地址，也支持来源返回的 HTTPS 端口 `4483` 和 `8082`。
 
 抖音普通视频默认无需配置 Cookie。分享页返回带平台水印的播放地址时，程序优先尝试对应的无平台水印版本，获取失败时回退到原地址。最终画面取决于平台返回的文件，作者嵌入画面中的标记会保留。图集和实况沿用原来的处理方式。
 

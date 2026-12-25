@@ -76,24 +76,31 @@ def local_addresses():
         raise Problem("无法确认本机地址，请检查网络配置。") from exc
 
 
+async def public_addresses(host, port):
+    """Reject the entire DNS answer before allowing any connection to an IP."""
+    validate_host(host)
+    records = await asyncio.get_running_loop().getaddrinfo(
+        host, port, type=socket.SOCK_STREAM
+    )
+    ips = list(dict.fromkeys(address(record[4][0]) for record in records))
+    if not ips:
+        raise socket.gaierror("No address found")
+    local = local_addresses()
+    for ip in ips:
+        require_public(ip)
+        if ip in local:
+            raise Problem(BLOCKED)
+    return ips
+
+
 class PublicBackend(httpcore.AnyIOBackend):
     async def connect_tcp(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
-        validate_host(host)
         try:
             async with asyncio.timeout(timeout) as deadline:
                 loop = asyncio.get_running_loop()
-                records = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-                ips = list(dict.fromkeys(address(record[4][0]) for record in records))
-                if not ips:
-                    raise httpcore.ConnectError("No address found")
-                local = local_addresses()
-                # Reject the whole DNS answer before attempting even its first IP.
-                for ip in ips:
-                    require_public(ip)
-                    if ip in local:
-                        raise Problem(BLOCKED)
+                ips = await public_addresses(host, port)
                 for i, ip in enumerate(ips):
                     remaining = len(ips) - i
                     budget = (

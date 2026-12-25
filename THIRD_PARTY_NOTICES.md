@@ -69,6 +69,7 @@ SOFTWARE.
 | 组件 | 用途 |
 | --- | --- |
 | [FFmpeg / ffprobe](https://ffmpeg.org/legal.html) | 独立命令行工具，用于媒体检查、封装和分段。许可取决于所用构建及其启用的组件。 |
+| [curl](https://curl.se/docs/copyright.html) | B 站视频公开元数据的备用 HTTP 客户端 |
 | [HTTPX](https://github.com/encode/httpx) | 异步网络请求 |
 | [httpcore](https://github.com/encode/httpcore) | HTTP 连接池与 TCP 连接控制 |
 | [ifaddr](https://github.com/pydron/ifaddr) | 枚举本机网络接口地址 |

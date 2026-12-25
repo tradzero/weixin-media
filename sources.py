@@ -37,6 +37,10 @@ for key, site_config in EXTRA.items():
 SITES["bilibili"] += ("api.bilibili.com",)
 
 
+class BiliAPIBlocked(Problem):
+    """Only a Bilibili metadata HTTP 412 can trigger the alternate client."""
+
+
 @dataclass
 class Post:
     platform: str
@@ -56,7 +60,7 @@ class Post:
         return EXTRA[self.platform].name if self.platform in EXTRA else self.platform
 
 
-def safe(url, domains=None):
+def safe(url, domains=None, *, media_site=None):
     """Share pages require platform domains. Media destinations are checked by IP."""
     if not isinstance(url, str) or len(url) > 8192 or re.search(r"[\x00-\x20\\]", url):
         raise Problem("链接格式无效。")
@@ -64,6 +68,14 @@ def safe(url, domains=None):
         u = urlsplit(url)
         host = (u.hostname or "").lower()
         authority = f"[{host}]" if ":" in host else host
+        # Bilibili DASH entries may point to an HTTPS edge on a non-default port.
+        if (
+            domains is None
+            and media_site == "bilibili"
+            and u.scheme == "https"
+            and u.port in (4483, 8082)
+        ):
+            authority += f":{u.port}"
         if u.scheme not in ("https", "http") or u.netloc.lower() != authority:
             raise Problem("跳转地址不在支持范围内。")
         if domains is None:
@@ -102,12 +114,20 @@ def headers_for(site, url, media):
 
 @asynccontextmanager
 async def fetch(
-    client, url, site, *, media=False, method="GET", byte_range=None, ranges=None
+    client,
+    url,
+    site,
+    *,
+    media=False,
+    method="GET",
+    byte_range=None,
+    ranges=None,
+    stop_before=None,
 ):
     label = EXTRA[site].name if site in EXTRA else site
     domains = None if media else SITES[site]
     for _ in range(6):
-        url = safe(url, domains)
+        url = safe(url, media_site=site) if media else safe(url, domains)
         if site in EXTRA and not media and urlsplit(url).hostname not in domains:
             if site == "weibo" and "passport" in (urlsplit(url).hostname or ""):
                 raise Problem("微博要求访客验证，未取得公开内容。")
@@ -162,7 +182,17 @@ async def fetch(
         try:
             if r.is_redirect:
                 url = urljoin(str(r.url), r.headers["location"])
+                if stop_before and stop_before(url):
+                    yield r
+                    return
                 continue
+            if (
+                r.status_code == 412
+                and not media
+                and site == "bilibili"
+                and r.url.host == "api.bilibili.com"
+            ):
+                raise BiliAPIBlocked("B站拒绝了此接口请求（HTTP 412）。")
             if r.status_code not in (200, 206):
                 raise Problem(
                     f"{label}{'媒体' if media else '页面'}请求失败（HTTP {r.status_code}）。"

@@ -141,7 +141,7 @@ class Platforms(unittest.IsolatedAsyncioTestCase):
             if r.url.host == "b23.tv":
                 return httpx.Response(302, headers={"location": B + "?p=2&spm=123"})
             if r.url.host == "www.bilibili.com":
-                return httpx.Response(200, content=b"landing")
+                self.fail("A video redirect already supplies the BV and part number")
             self.assertEqual(r.url.host, "api.bilibili.com")
             if r.url.path.endswith("view"):
                 return httpx.Response(

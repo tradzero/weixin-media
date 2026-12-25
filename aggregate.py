@@ -3,10 +3,12 @@
 import asyncio
 import json
 import re
+import subprocess
 from urllib.parse import urlsplit, parse_qs, urlencode
 import httpx
 from bs4 import BeautifulSoup
 from parsehub import ParseHub
+from parsehub.utils.helpers import UA
 from parsehub.types import ImageRef, VideoRef, LivePhotoRef, AniRef
 from parsehub.provider_api.kuaishou import KuaishouParser
 from parsehub.provider_api.weixin import WX
@@ -18,7 +20,8 @@ from parsehub.provider_api.instagram import InstagramAPI
 
 from platforms import SITES, platform
 from xvideo import XReader
-from sources import MIB, Post, Problem, fetch, read_limited, safe
+from public_net import public_addresses
+from sources import BiliAPIBlocked, MIB, Post, Problem, fetch, read_limited, safe
 
 # Invoke only the reviewed metadata readers on canonical posts. Never call
 # ParseHub.download, generic yt-dlp, or an automatic URL resolver on user input.
@@ -42,17 +45,20 @@ READERS = {
 READERS["twitter"] = XReader
 
 
-def choices(raw):
+def choices(key, raw):
     urls = []
     for u in raw:
         if not isinstance(u, str):
             continue
         try:
-            u = safe("https:" + u if u.startswith("//") else u)
+            u = safe("https:" + u if u.startswith("//") else u, media_site=key)
         except Problem:
             continue
         if u not in urls:
             urls.append(u)
+    if key == "bilibili":
+        # Keep ordinary HTTPS first when both direct and alternate edges exist.
+        urls.sort(key=lambda url: urlsplit(url).port is not None)
     return urls[:3]
 
 
@@ -62,7 +68,7 @@ def normalize(key, refs, *, video_stream=False, audio_streams=None):
     for ref in refs if isinstance(refs, (tuple, list)) else [refs]:
         if not isinstance(ref, (ImageRef, VideoRef, LivePhotoRef, AniRef)):
             continue
-        addresses = choices([ref.url, *(ref.backup_urls or [])])
+        addresses = choices(key, [ref.url, *(ref.backup_urls or [])])
         if not addresses:
             raise Problem(
                 f"{SITES[key].name}返回了暂不支持的媒体地址，未发送残缺作品。"
@@ -72,7 +78,7 @@ def normalize(key, refs, *, video_stream=False, audio_streams=None):
             isinstance(ref, AniRef) and ref.ext in {"mp4", "mov"}
         ):
             videos.add(len(groups))
-        elif isinstance(ref, LivePhotoRef) and (clips := choices([ref.video_url])):
+        elif isinstance(ref, LivePhotoRef) and (clips := choices(key, [ref.video_url])):
             live[len(groups) - len(videos)] = clips
     if not groups:
         raise Problem(f"{SITES[key].name}没有返回可用的公开图片或视频。")
@@ -102,6 +108,10 @@ async def page(client, key, url):
         return (await read_limited(r, 8 * MIB)).decode("utf-8", "replace")
 
 
+def bili_video_link(url):
+    return platform(url) == "bilibili" and urlsplit(url).path.startswith("/video/")
+
+
 async def landing(client, key, url):
     u = urlsplit(url)
     if (
@@ -109,28 +119,104 @@ async def landing(client, key, url):
         or (key == "toutiao" and u.path.startswith("/is/"))
         or (key == "instagram" and u.path.startswith("/share/"))
     ):
-        async with fetch(client, url, key) as r:
-            dest = str(r.url)
+        # A b23 redirect already gives us the video ID. A separate HTML request
+        # can be rejected even when the metadata API works.
+        stop = bili_video_link if key == "bilibili" else None
+        async with fetch(client, url, key, stop_before=stop) as r:
+            dest = str(r.next_request.url if r.is_redirect else r.url)
         if platform(dest) != key or urlsplit(dest).hostname in SITES[key].short.split():
             raise Problem("短链接未指向支持的作品，请复制完整作品链接。")
         url = canonical(key, dest)
     return url
 
 
-async def bilibili(client, url):
-    async def api(path, **args):
-        raw = await page(
-            client,
-            "bilibili",
-            "https://api.bilibili.com/x/" + path + "?" + urlencode(args),
+BILI_VIDEO_APIS = {"web-interface/view": "作品详情", "player/playurl": "播放信息"}
+
+
+async def bili_curl(path, args, ident):
+    """Read only public video metadata. Never pass a supplied URL to curl."""
+    stage = BILI_VIDEO_APIS[path]
+    host = "api.bilibili.com"
+    cap = 8 * MIB
+    try:
+        async with asyncio.timeout(12):
+            addresses = await public_addresses(host, 443)
+        ipv4 = ",".join(str(ip) for ip in addresses if ip.version == 4)
+        if not ipv4:
+            raise Problem(f"B站{stage}请求被拒绝（HTTP 412），无可用公网 IPv4。")
+        # Disable curlrc, proxy environment, URL globbing and redirects. Keep the
+        # API hostname for certificate verification, pin TCP to the checked IPs.
+        result = await asyncio.to_thread(
+            subprocess.run,
+            [
+                "curl",
+                "-q",
+                "-4",
+                "-sS",
+                "--globoff",
+                "--noproxy",
+                "*",
+                "--max-time",
+                "12",
+                "--max-filesize",
+                str(cap),
+                "--resolve",
+                f"{host}:443:{ipv4}",
+                "-A",
+                UA,
+                "-e",
+                f"https://www.bilibili.com/video/{ident}/",
+                "-H",
+                "Accept: application/json, text/plain, */*",
+                "-H",
+                "Origin: https://www.bilibili.com",
+                "--write-out",
+                "\n%{response_code}",
+                f"https://{host}/x/{path}?{urlencode(args)}",
+            ],
+            env={},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=14,
         )
+    except FileNotFoundError as exc:
+        raise Problem(f"B站{stage}请求被拒绝（HTTP 412），本机缺少 curl。") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Problem(f"B站{stage}备用请求失败，请稍后重试。") from exc
+    body, _, status = result.stdout.rpartition(b"\n")
+    if result.returncode or len(body) > cap or not re.fullmatch(rb"[1-5]\d\d", status):
+        raise Problem(f"B站{stage}备用请求失败，请稍后重试。")
+    if status != b"200":
+        raise Problem(f"B站{stage}请求失败（HTTP {int(status)}），请稍后重试。")
+    return body
+
+
+async def bilibili(client, url):
+    u = urlsplit(url)
+    ident = u.path.rstrip("/").split("/")[-1]
+    use_curl = False
+
+    async def api(path, **args):
+        nonlocal use_curl
+        if not use_curl:
+            try:
+                raw = await page(
+                    client,
+                    "bilibili",
+                    "https://api.bilibili.com/x/" + path + "?" + urlencode(args),
+                )
+            except BiliAPIBlocked:
+                if path not in BILI_VIDEO_APIS:
+                    raise
+                use_curl = True
+        if use_curl:
+            raw = await bili_curl(path, args, ident)
         result = json.loads(raw)
         if result.get("code") != 0 or not result.get("data"):
             raise Problem("B站未返回公开作品数据，可能需要登录或作品已失效。")
         return result["data"]
 
-    u = urlsplit(url)
-    ident = u.path.rstrip("/").split("/")[-1]
     if not u.path.startswith("/video/"):
         data = await api(
             "polymer/web-dynamic/v1/detail", id=ident, features="itemOpusStyle"
@@ -177,7 +263,7 @@ async def bilibili(client, url):
     audio_streams = []
     if audios:
         a = max(audios, key=lambda a: a.get("bandwidth", 0))
-        audio_streams = choices([a["baseUrl"], *(a.get("backupUrl") or [])])
+        audio_streams = choices("bilibili", [a["baseUrl"], *(a.get("backupUrl") or [])])
     return normalize(
         "bilibili",
         VideoRef(url=v["baseUrl"], backup_urls=v.get("backupUrl") or []),
