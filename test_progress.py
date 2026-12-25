@@ -16,6 +16,62 @@ CDN = "https://cdn.douyinvod.com/mock.mp4?token=secret"
 
 
 class Requests(unittest.IsolatedAsyncioTestCase):
+    async def test_douyin_overseas_play_redirect(self):
+        play = "https://aweme.snssdk.com/aweme/v1/play/"
+        target = "https://v5-dy-ov-experiment.zjcdn.com/clip?signature=mock%2Fvalue"
+        for method in ("HEAD", "GET"):
+            calls = []
+
+            def request(req):
+                calls.append(str(req.url))
+                self.assertEqual(req.method, method)
+                self.assertNotIn("cookie", req.headers)
+                if len(calls) == 1:
+                    return httpx.Response(302, headers={"location": target})
+                return httpx.Response(200, headers={"content-type": "video/mp4"})
+
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(request), cookies={"session": "mock"}
+            ) as c:
+                async with fetch(c, play, DY, media=True, method=method) as r:
+                    self.assertEqual(r.status_code, 200)
+            self.assertEqual(calls, [play, target])
+
+    async def test_douyin_overseas_host_is_only_allowed_for_one_play_redirect(self):
+        play = "https://aweme.snssdk.com/aweme/v1/play/"
+        host = "v5-dy-ov-experiment.zjcdn.com"
+        target = f"https://{host}/clip"
+        for start, media, redirects in [
+            (target, True, []),
+            (DY_URL, False, [target]),
+            (CDN, True, [target]),
+            (play, True, ["https://other.zjcdn.com/clip"]),
+            (play, True, [f"https://sub.{host}/clip"]),
+            (play, True, [f"https://{host}.invalid/clip"]),
+            (play, True, [f"https://user@{host}/clip"]),
+            (play, True, [f"https://{host}:8443/clip"]),
+            (play, True, [f"http://{host}/clip"]),
+            (play, True, [target, target]),
+            (play, True, [target, "https://127.0.0.1/private"]),
+        ]:
+            calls = []
+
+            def request(req):
+                self.assertLess(len(calls), len(redirects))
+                calls.append(str(req.url))
+                return httpx.Response(
+                    302, headers={"location": redirects[len(calls) - 1]}
+                )
+
+            with self.subTest(start=start, redirects=redirects):
+                async with httpx.AsyncClient(
+                    transport=httpx.MockTransport(request)
+                ) as c:
+                    with self.assertRaisesRegex(Problem, "跳转地址"):
+                        async with fetch(c, start, DY, media=media):
+                            self.fail()
+                self.assertEqual(len(calls), len(redirects))
+
     async def test_rejects_combined_or_ignored_ranges(self):
         for code in [200, 206]:
 

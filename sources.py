@@ -19,6 +19,7 @@ from platforms import SITES as EXTRA, platform
 MIB = 1024**2
 DY = "抖音"
 XHS = "小红书"
+DY_OVERSEAS_CDN = "v5-dy-ov-experiment.zjcdn.com"
 SITES = {
     DY: ("douyin.com", "iesdouyin.com"),
     XHS: ("xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com"),
@@ -121,8 +122,9 @@ async def fetch(
 ):
     label = EXTRA[site].name if site in EXTRA else site
     domains = (MEDIA if media else SITES)[site]
+    hop_domains = domains
     for _ in range(6):
-        url = safe(url, domains)
+        url = safe(url, hop_domains)
         if site in EXTRA and not media and urlsplit(url).hostname not in domains:
             if site == "weibo" and "passport" in (urlsplit(url).hostname or ""):
                 raise Problem("微博要求访客验证，未取得公开内容。")
@@ -175,6 +177,13 @@ async def fetch(
         try:
             if r.is_redirect:
                 url = urljoin(str(r.url), r.headers["location"])
+                # Only the Douyin play endpoint may redirect to this exact CDN.
+                # Reset on every hop so this exception cannot follow a redirect chain.
+                hop_domains = domains
+                if media and site == DY and r.url.host == "aweme.snssdk.com":
+                    target = urlsplit(url)
+                    if target.scheme == "https" and target.hostname == DY_OVERSEAS_CDN:
+                        hop_domains = (DY_OVERSEAS_CDN,)
                 continue
             if r.status_code not in (200, 206):
                 raise Problem(
