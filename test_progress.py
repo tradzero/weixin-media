@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -18,8 +19,13 @@ CDN = "https://cdn.douyinvod.com/mock.mp4?token=secret"
 class Requests(unittest.IsolatedAsyncioTestCase):
     async def test_douyin_overseas_play_redirect(self):
         play = "https://aweme.snssdk.com/aweme/v1/play/"
-        target = "https://v5-dy-ov-experiment.zjcdn.com/clip?signature=mock%2Fvalue"
-        for method in ("HEAD", "GET"):
+        hosts = (
+            "v5-dy-ov-experiment.zjcdn.com",
+            "v3-dy-o.zjcdn.com",
+            "other.zjcdn.com",
+        )
+        for method, host in product(("HEAD", "GET"), hosts):
+            target = f"https://{host}/clip?signature=mock%2Fvalue"
             calls = []
 
             def request(req):
@@ -45,13 +51,17 @@ class Requests(unittest.IsolatedAsyncioTestCase):
             (target, True, []),
             (DY_URL, False, [target]),
             (CDN, True, [target]),
-            (play, True, ["https://other.zjcdn.com/clip"]),
+            (play, True, ["https://zjcdn.com/clip"]),
+            (play, True, ["https://notzjcdn.com/clip"]),
+            (play, True, ["https://-invalid.zjcdn.com/clip"]),
+            (play, True, ["https://" + "a" * 64 + ".zjcdn.com/clip"]),
             (play, True, [f"https://sub.{host}/clip"]),
             (play, True, [f"https://{host}.invalid/clip"]),
             (play, True, [f"https://user@{host}/clip"]),
             (play, True, [f"https://{host}:8443/clip"]),
             (play, True, [f"http://{host}/clip"]),
             (play, True, [target, target]),
+            (play, True, [target, "https://v3-dy-o.zjcdn.com/clip"]),
             (play, True, [target, "https://127.0.0.1/private"]),
         ]:
             calls = []

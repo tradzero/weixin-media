@@ -19,7 +19,8 @@ from platforms import SITES as EXTRA, platform
 MIB = 1024**2
 DY = "抖音"
 XHS = "小红书"
-DY_OVERSEAS_CDN = "v5-dy-ov-experiment.zjcdn.com"
+# Matches one DNS label under *.zjcdn.com, regardless of the selected edge.
+DY_OVERSEAS_CDN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.zjcdn\.com")
 SITES = {
     DY: ("douyin.com", "iesdouyin.com"),
     XHS: ("xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com"),
@@ -177,13 +178,13 @@ async def fetch(
         try:
             if r.is_redirect:
                 url = urljoin(str(r.url), r.headers["location"])
-                # Only the Douyin play endpoint may redirect to this exact CDN.
-                # Reset on every hop so this exception cannot follow a redirect chain.
+                # Only the immediate redirect from Douyin's play host may use this CDN.
                 hop_domains = domains
                 if media and site == DY and r.url.host == "aweme.snssdk.com":
                     target = urlsplit(url)
-                    if target.scheme == "https" and target.hostname == DY_OVERSEAS_CDN:
-                        hop_domains = (DY_OVERSEAS_CDN,)
+                    host = target.hostname or ""
+                    if target.scheme == "https" and DY_OVERSEAS_CDN.fullmatch(host):
+                        hop_domains = (host,)
                 continue
             if r.status_code not in (200, 206):
                 raise Problem(
